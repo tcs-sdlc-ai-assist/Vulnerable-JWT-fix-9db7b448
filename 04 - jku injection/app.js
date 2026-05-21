@@ -36,7 +36,7 @@ app.get('/token', async (req, res) => {
 app.get('/admin', validateToken, async (req, res) => {
   const authHeader = req.headers["authorization"]
   const token = authHeader.split(" ")[1]
-  var decoded = JSON.parse(jwt.decode(token));
+  const decoded = req.user; // populated by validateToken middleware after signature verification
   if (decoded.sub == 'admin') {
     res.send("Successfully accessed admin endpoint")
   }
@@ -46,18 +46,18 @@ app.get('/admin', validateToken, async (req, res) => {
 })
 
 async function validateToken(req, res, next) {
-  const authHeader = req.headers["authorization"]
-  const token = authHeader.split(" ")[1]
-  var decoded = jwt.decode(token);
-  const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString())
-  const { data } = await axios.get(header.jku)
-  const [firstKey] = data.keys
-  const publicKey = jwktopem(firstKey)
-  if (token == null) res.sendStatus(400).send("Token not present")
-  const key = await jose.JWK.asKey(publicKey, 'pem');
-  const verifier = jose.JWS.createVerify(key);
-  const v = await verifier.verify(token);
-  next()
+  const authHeader = req.headers['authorization'];
+  if (!authHeader) return res.status(400).send('Authorization header missing');
+  const token = authHeader.split(' ')[1];
+  if (!token) return res.status(400).send('Token not present');
+  const TRUSTED_PUBLIC_KEY = process.env.JWT_PUBLIC_KEY; // PEM-encoded RS256 public key
+  try {
+    const decoded = jwt.verify(token, TRUSTED_PUBLIC_KEY, { algorithms: ['RS256'] });
+    req.user = decoded;
+    next();
+  } catch (err) {
+    return res.status(401).send('Invalid or expired token');
+  }
 }
 
 app.listen(5001, () => console.log("Server started http://localhost:5001"))

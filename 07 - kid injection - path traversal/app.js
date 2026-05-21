@@ -6,11 +6,13 @@ const st = require('st');
 const app = new Express();
 app.use(Express.json())
 
-const http = require('http')
+const https = require('https')
+const fs = require('fs')
 const path = require('path')
 const mount = st({ path: path.join(__dirname, '/static'), url: '/static' })
 
-http.createServer((req, res) => {
+const tlsOptions = { key: fs.readFileSync(process.env.TLS_KEY_PATH), cert: fs.readFileSync(process.env.TLS_CERT_PATH) };
+https.createServer(tlsOptions, (req, res) => {
   const stHandled = mount(req, res)
   if (stHandled)
     return
@@ -33,42 +35,57 @@ app.get('/token', async (req, res) => {
 })
 
 app.get('/admin', validateToken, async (req, res) => {
-  const authHeader = req.headers["authorization"]
-  const token = authHeader.split(" ")[1]
-  var decoded = JSON.parse(jwt.decode(token));
-  if (decoded.sub == 'admin') {
-    res.send("Successfully accessed admin endpoint")
+  const authHeader = req.headers["authorization"];
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).send("Unauthorized");
   }
-  else {
-    res.status(403).send("Access Forbidden")
+  const token = authHeader.split(" ")[1];
+  try {
+    const key = await getKey('key');
+    const decoded = jwt.verify(token, key, { algorithms: ['HS256'] });
+    if (decoded.sub === 'admin') {
+      res.send("Successfully accessed admin endpoint");
+    } else {
+      res.status(403).send("Access Forbidden");
+    }
+  } catch (err) {
+    res.status(401).send("Invalid or expired token");
   }
 })
 
 async function getKey(path) {
   return new Promise((resolve, reject) => {
-    request.get('http://localhost:5002/static/' + path, function (error, response, body) {
-      var data = body;
+    const keyPath = require('path').join(__dirname, '/static', path);
+    try {
+      const data = fs.readFileSync(keyPath, 'utf8');
       resolve(data);
-    });
+    } catch (e) {
+      reject(e);
+    }
   })
 }
 
 async function validateToken(req, res, next) {
-  const authHeader = req.headers["authorization"]
-  const token = authHeader.split(" ")[1]
-  var decoded = jwt.decode(token);
-  const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString())
-  let kid = header.kid
-  const publicKey = await getKey(kid)
-  jwt.verify(token, publicKey, (err, user) => {
-    if (err) {
-      res.status(403).send("Token invalid")
-    }
-    else {
-      req.user = user
-      next()
-    }
-  })
+  const authHeader = req.headers["authorization"];
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).send("Unauthorized");
+  }
+  const token = authHeader.split(" ")[1];
+  try {
+    const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString());
+    const kid = header.kid;
+    const publicKey = await getKey(kid);
+    jwt.verify(token, publicKey, { algorithms: ['HS256'] }, (err, user) => {
+      if (err) {
+        res.status(403).send("Token invalid");
+      } else {
+        req.user = user;
+        next();
+      }
+    });
+  } catch (err) {
+    res.status(401).send("Invalid or expired token");
+  }
 }
 
 app.listen(5001, () => console.log("Server started http://localhost:5001, HTTP server started http://localhost:5002"))

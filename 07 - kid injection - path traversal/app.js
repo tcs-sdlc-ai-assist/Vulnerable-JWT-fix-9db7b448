@@ -6,11 +6,16 @@ const st = require('st');
 const app = new Express();
 app.use(Express.json())
 
-const http = require('http')
+const https = require('https')
+const fs = require('fs')
 const path = require('path')
 const mount = st({ path: path.join(__dirname, '/static'), url: '/static' })
 
-http.createServer((req, res) => {
+const tlsOptions = {
+  key: fs.readFileSync(process.env.TLS_KEY_PATH),
+  cert: fs.readFileSync(process.env.TLS_CERT_PATH)
+};
+https.createServer(tlsOptions, (req, res) => {
   const stHandled = mount(req, res)
   if (stHandled)
     return
@@ -35,7 +40,13 @@ app.get('/token', async (req, res) => {
 app.get('/admin', validateToken, async (req, res) => {
   const authHeader = req.headers["authorization"]
   const token = authHeader.split(" ")[1]
-  var decoded = JSON.parse(jwt.decode(token));
+  let decoded;
+  try {
+    const signingKey = await getKey('key');
+    decoded = jwt.verify(token, signingKey, { algorithms: ['HS256'] });
+  } catch (err) {
+    return res.status(401).send('Invalid or expired token');
+  }
   if (decoded.sub == 'admin') {
     res.send("Successfully accessed admin endpoint")
   }
@@ -46,7 +57,7 @@ app.get('/admin', validateToken, async (req, res) => {
 
 async function getKey(path) {
   return new Promise((resolve, reject) => {
-    request.get('http://localhost:5002/static/' + path, function (error, response, body) {
+    request.get('https://localhost:5002/static/' + path, { rejectUnauthorized: true }, function (error, response, body) {
       var data = body;
       resolve(data);
     });
@@ -56,19 +67,17 @@ async function getKey(path) {
 async function validateToken(req, res, next) {
   const authHeader = req.headers["authorization"]
   const token = authHeader.split(" ")[1]
-  var decoded = jwt.decode(token);
+  const signingKey = await getKey(kid);
   const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString())
   let kid = header.kid
   const publicKey = await getKey(kid)
-  jwt.verify(token, publicKey, (err, user) => {
-    if (err) {
-      res.status(403).send("Token invalid")
-    }
-    else {
-      req.user = user
-      next()
-    }
-  })
+  try {
+    const user = jwt.verify(token, publicKey, { algorithms: ['HS256'] });
+    req.user = user;
+    next();
+  } catch (err) {
+    res.status(403).send("Token invalid");
+  }
 }
 
 app.listen(5001, () => console.log("Server started http://localhost:5001, HTTP server started http://localhost:5002"))

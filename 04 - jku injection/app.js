@@ -36,28 +36,39 @@ app.get('/token', async (req, res) => {
 app.get('/admin', validateToken, async (req, res) => {
   const authHeader = req.headers["authorization"]
   const token = authHeader.split(" ")[1]
-  var decoded = JSON.parse(jwt.decode(token));
-  if (decoded.sub == 'admin') {
-    res.send("Successfully accessed admin endpoint")
-  }
-  else {
-    res.status(403).send("Access Forbidden")
+  var decoded = jwt.verify(token, process.env.JWT_PUBLIC_KEY, { algorithms: ['RS256'] });
+  try {
+    if (decoded.sub == 'admin') {
+      res.send("Successfully accessed admin endpoint")
+    }
+    else {
+      res.status(403).send("Access Forbidden")
+    }
+  } catch (err) {
+    return res.status(401).send('Unauthorized');
   }
 })
 
-async function validateToken(req, res, next) {
-  const authHeader = req.headers["authorization"]
-  const token = authHeader.split(" ")[1]
-  var decoded = jwt.decode(token);
-  const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString())
-  const { data } = await axios.get(header.jku)
-  const [firstKey] = data.keys
-  const publicKey = jwktopem(firstKey)
-  if (token == null) res.sendStatus(400).send("Token not present")
-  const key = await jose.JWK.asKey(publicKey, 'pem');
-  const verifier = jose.JWS.createVerify(key);
-  const v = await verifier.verify(token);
-  next()
+const jwksClient = require('jwks-rsa');
+const jwksRsaClient = jwksClient({ jwksUri: process.env.JWKS_URI, cache: true, rateLimit: true });
+
+function getKey(header, callback) {
+  jwksRsaClient.getSigningKey(header.kid, (err, key) => {
+    if (err) return callback(err);
+    callback(null, key.getPublicKey());
+  });
+}
+
+function validateToken(req, res, next) {
+  const authHeader = req.headers["authorization"];
+  if (!authHeader) return res.status(401).send("Token not present");
+  const token = authHeader.split(" ")[1];
+  if (!token) return res.status(401).send("Token not present");
+  jwt.verify(token, getKey, { algorithms: ['RS256'] }, (err, decoded) => {
+    if (err) return res.status(401).send("Invalid token");
+    req.user = decoded;
+    next();
+  });
 }
 
 app.listen(5001, () => console.log("Server started http://localhost:5001"))

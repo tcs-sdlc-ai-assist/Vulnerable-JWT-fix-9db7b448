@@ -1,3 +1,4 @@
+require('dotenv').config();
 const fs = require("fs")
 
 const express = require("express");
@@ -14,6 +15,13 @@ app.use(express.static('public'));
 app.use(bodyParser.urlencoded({ extended: true }))
 app.use(bodyParser.json())
 app.use(cookieParser())
+const { doubleCsrf } = require('csrf-csrf');
+const { generateToken, doubleCsrfProtection } = doubleCsrf({
+  getSecret: () => process.env.CSRF_SECRET,
+  cookieName: 'x-csrf-token',
+  size: 64,
+});
+app.use(doubleCsrfProtection);
 
 const port = 9000;
 let reviews = [];
@@ -28,12 +36,13 @@ let reviews = [];
 
 app.get('/', function (req, res) {
   res.render('index', {
-    reviews
+    reviews,
+    csrfToken: generateToken(req, res)
   });
 });
 //auth token jwt jesli git to wstaw recke
 app.post('/reviews', validateToken, function (req, res) {
-  data1 = decodeToken(req)
+  data1 = req.tokenData
   //console.log(req.body.newReview);
   reviews.push({ username: data1.user, review: req.body.newReview });
   res.send("Added new comment")
@@ -41,13 +50,13 @@ app.post('/reviews', validateToken, function (req, res) {
 });
 
 app.get('/session/jwt/cookie', function (req, res) {
-  const token = jwt.sign({ user: 'Alice' }, 'secret_key')
+  const token = jwt.sign({ user: 'Alice' }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '15m' })
   res.cookie('authcookie', token, { maxAge: 900000, httpOnly: true })
   res.redirect('/');
 });
 
 app.get('/session/jwt/storage', function (req, res) {
-  const token = jwt.sign({ user: 'Alice' }, 'secret_key')
+  const token = jwt.sign({ user: 'Alice' }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '15m' })
   res.json({ 'token': token })
 });
 //to do decode,  logowanie (?)
@@ -57,24 +66,18 @@ function validateToken(req, res, next) {
     const authHeader = req.headers["authorization"]
     token = authHeader.split(" ")[1]
   }
-  jwt.verify(token, "secret_key", (err, data) => {
+  jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] }, (err, data) => {
     if (err) {
       res.sendStatus(403)
     }
     else if (data.user) {
       req.user = data.user
+      req.tokenData = data
       next()
     }
   })
 }
-function decodeToken(req) {
-  let token = req.cookies.authcookie
-  if (token == "empty") {
-    const authHeader = req.headers["authorization"]
-    token = authHeader.split(" ")[1]
-  }
-  var decoded = jwt.decode(token);
-  return decoded
 }
+
 
 app.listen(port, () => console.log(`The server is listening at http://localhost:${port}`));

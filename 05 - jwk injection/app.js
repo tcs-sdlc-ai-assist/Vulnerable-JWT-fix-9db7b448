@@ -24,10 +24,7 @@ app.get('/token', async (req, res) => {
 })
 
 app.get('/admin', validateToken, async (req, res) => {
-  const authHeader = req.headers["authorization"]
-  const token = authHeader.split(" ")[1]
-  var decoded = jwt.decode(token);
-  if (decoded.sub== 'admin') {
+  if (req.verifiedPayload.sub === 'admin') {
     res.send("Successfully accessed admin endpoint")
   }
   else {
@@ -35,15 +32,18 @@ app.get('/admin', validateToken, async (req, res) => {
   }
 })
 
+
 async function validateToken(req, res, next) {
   const authHeader = req.headers["authorization"]
   const token = authHeader.split(" ")[1]
   const ks = fs.readFileSync('keys.json')
   const keyStore = await jose.JWK.asKeyStore(ks.toString())
-  if (token == null) res.sendStatus(400).send("Token not present")
-  const decoded = await jose.JWS.createVerify(keyStore).verify(token)
-  if (decoded.header!='') {
+  if (token == null) return res.status(400).send("Token not present")
+  const result = await jose.JWS.createVerify(keyStore).verify(token)
+  if (result.header != '') {
+    req.verifiedPayload = JSON.parse(result.payload.toString())
     next()
+
   }
   else {
     res.status(403).send("Token invalid")

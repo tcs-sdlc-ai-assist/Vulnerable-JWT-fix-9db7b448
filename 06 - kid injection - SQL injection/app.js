@@ -38,7 +38,7 @@ app.get('/token', async (req, res) => {
 app.get('/admin', validateToken, async (req, res) => {
   const authHeader = req.headers["authorization"]
   const token = authHeader.split(" ")[1]
-  var decoded = JSON.parse(jwt.decode(token));
+  const decoded = req.user;
   if (decoded.sub == 'admin') {
     res.send("Successfully accessed admin endpoint")
   }
@@ -51,9 +51,14 @@ async function validateToken(req, res, next) {
   try {
     const authHeader = req.headers["authorization"];
     const token = authHeader.split(" ")[1];
-    const decoded = jwt.decode(token);
-    const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString());
-    const kid = header.kid;
+    let pem;
+    let kid;
+    try {
+      const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString());
+      kid = header.kid;
+    } catch (e) {
+      return res.status(400).send('Invalid token header');
+    }
     let pem;
     try {
       pem = await getPemById(db1, kid);
@@ -61,7 +66,7 @@ async function validateToken(req, res, next) {
         return res.status(400).send(err.message);
     }
 
-    jwt.verify(token, pem, (err, user) => {
+    jwt.verify(token, pem, { algorithms: ['RS256'] }, (err, user) => {
       if (err) {
         return res.status(403).send("Token invalid");
       } else {
@@ -81,7 +86,7 @@ async function getPemById(db, kid) {
       return;
     }
 
-    db.get(`SELECT pem FROM keys where id = ${kid}`, (err, row) => {
+    db.get('SELECT pem FROM keys WHERE id = ?', [kid], (err, row) => {
       if (err || !row) {
         reject(new Error('Database query failed'));
         return;

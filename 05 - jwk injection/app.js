@@ -24,10 +24,8 @@ app.get('/token', async (req, res) => {
 })
 
 app.get('/admin', validateToken, async (req, res) => {
-  const authHeader = req.headers["authorization"]
-  const token = authHeader.split(" ")[1]
-  var decoded = jwt.decode(token);
-  if (decoded.sub== 'admin') {
+  const decoded = req.verifiedPayload;
+  if (decoded.sub == 'admin') {
     res.send("Successfully accessed admin endpoint")
   }
   else {
@@ -37,15 +35,21 @@ app.get('/admin', validateToken, async (req, res) => {
 
 async function validateToken(req, res, next) {
   const authHeader = req.headers["authorization"]
+  if (!authHeader) return res.status(400).send("Authorization header not present")
   const token = authHeader.split(" ")[1]
+  if (token == null) return res.status(400).send("Token not present")
   const ks = fs.readFileSync('keys.json')
   const keyStore = await jose.JWK.asKeyStore(ks.toString())
-  if (token == null) res.sendStatus(400).send("Token not present")
-  const decoded = await jose.JWS.createVerify(keyStore).verify(token)
-  if (decoded.header!='') {
-    next()
-  }
-  else {
+  try {
+    const result = await jose.JWS.createVerify(keyStore).verify(token)
+    const payload = JSON.parse(result.payload.toString('utf8'))
+    req.verifiedPayload = payload
+    if (result.header != '') {
+      next()
+    } else {
+      res.status(403).send("Token invalid")
+    }
+  } catch (err) {
     res.status(403).send("Token invalid")
   }
 }

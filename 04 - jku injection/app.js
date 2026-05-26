@@ -8,6 +8,8 @@ const app = new Express();
 
 app.use(Express.json())
 
+const ALLOWED_JKU_URLS = ["http://localhost:5001/jwks.json"];
+
 app.get('/jwks.json', async (req, res) => {
   const ks = fs.readFileSync('keys.json')
   const keyStore = await jose.JWK.asKeyStore(ks.toString())
@@ -36,8 +38,12 @@ app.get('/token', async (req, res) => {
 app.get('/admin', validateToken, async (req, res) => {
   const authHeader = req.headers["authorization"]
   const token = authHeader.split(" ")[1]
-  var decoded = JSON.parse(jwt.decode(token));
-  if (decoded.sub == 'admin') {
+  const ks = fs.readFileSync('keys.json')
+  const keyStore = await jose.JWK.asKeyStore(ks.toString())
+  const [key] = keyStore.all({ use: 'sig' })
+  const publicKey = jwktopem(key.toJSON())
+  const verified = jwt.verify(token, publicKey, { algorithms: ['RS256'] });
+  if (verified.sub == 'admin') {
     res.send("Successfully accessed admin endpoint")
   }
   else {
@@ -48,15 +54,25 @@ app.get('/admin', validateToken, async (req, res) => {
 async function validateToken(req, res, next) {
   const authHeader = req.headers["authorization"]
   const token = authHeader.split(" ")[1]
-  var decoded = jwt.decode(token);
+  if (token == null) return res.sendStatus(400).send("Token not present")
+
   const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString())
+
+  if (!header.jku || !ALLOWED_JKU_URLS.includes(header.jku)) {
+    return res.status(401).send("Untrusted JKU URL")
+  }
+
   const { data } = await axios.get(header.jku)
   const [firstKey] = data.keys
   const publicKey = jwktopem(firstKey)
-  if (token == null) res.sendStatus(400).send("Token not present")
+
   const key = await jose.JWK.asKey(publicKey, 'pem');
   const verifier = jose.JWS.createVerify(key);
-  const v = await verifier.verify(token);
+  try {
+    await verifier.verify(token);
+  } catch (err) {
+    return res.status(401).send("Invalid token signature")
+  }
   next()
 }
 
